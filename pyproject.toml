@@ -1,0 +1,15 @@
+[project]
+name = "ci-flake-triage"
+version = "0.1.0"
+description = "Pull test results from GitHub Actions runs, score flaky tests, sort failures by cause."
+requires-python = ">=3.12"
+license = "MIT"
+# direct dependencies; requirements.txt and requirements-dev.txt pin the full set
+dependencies = ["httpx==0.29.0"]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
