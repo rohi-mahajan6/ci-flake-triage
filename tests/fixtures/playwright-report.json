@@ -1,0 +1,64 @@
+{
+  "config": {"version": "1.57.0", "projects": [{"name": "chromium"}, {"name": "firefox"}]},
+  "suites": [
+    {
+      "title": "checkout.spec.ts",
+      "file": "checkout.spec.ts",
+      "specs": [
+        {
+          "title": "guest can open the cart",
+          "file": "checkout.spec.ts",
+          "tests": [
+            {
+              "projectName": "chromium",
+              "status": "expected",
+              "results": [{"status": "passed", "duration": 1520, "retry": 0}]
+            }
+          ]
+        }
+      ],
+      "suites": [
+        {
+          "title": "payment",
+          "file": "checkout.spec.ts",
+          "specs": [
+            {
+              "title": "pays with a saved card",
+              "file": "checkout.spec.ts",
+              "tests": [
+                {
+                  "projectName": "chromium",
+                  "status": "flaky",
+                  "results": [
+                    {"status": "failed", "duration": 30012, "retry": 0,
+                     "error": {"message": "locator.click: Timeout 30000ms exceeded.\nwaiting for getByRole('button', { name: 'Pay' })"}},
+                    {"status": "passed", "duration": 2210, "retry": 1}
+                  ]
+                },
+                {
+                  "projectName": "firefox",
+                  "status": "unexpected",
+                  "results": [
+                    {"status": "timedOut", "duration": 60000, "retry": 0,
+                     "error": {"message": "Test timeout of 60000ms exceeded."}},
+                    {"status": "timedOut", "duration": 60000, "retry": 1,
+                     "error": {"message": "Test timeout of 60000ms exceeded."}}
+                  ]
+                }
+              ]
+            },
+            {
+              "title": "shows the refund policy",
+              "file": "checkout.spec.ts",
+              "tests": [
+                {"projectName": "chromium", "status": "skipped", "results": [{"status": "skipped", "duration": 0, "retry": 0}]}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {"expected": 1, "unexpected": 1, "flaky": 1, "skipped": 1}
+}

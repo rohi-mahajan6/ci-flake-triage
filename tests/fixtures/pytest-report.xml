@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests">
+  <testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="1.204" timestamp="2026-12-01T10:00:00.000000+00:00" hostname="runner">
+    <testcase classname="tests.test_orders" name="test_creates_order" time="0.402"/>
+    <testcase classname="tests.test_orders" name="test_rejects_empty_cart[guest]" time="0.311"/>
+    <testcase classname="tests.test_orders" name="test_rejects_empty_cart[member]" time="0.491">
+      <failure message="AssertionError: assert 200 == 400">def test_rejects_empty_cart(user):
+&gt;       assert response.status_code == 400
+E       AssertionError: assert 200 == 400</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
