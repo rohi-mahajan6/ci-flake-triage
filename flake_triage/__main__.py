@@ -59,8 +59,10 @@ def cmd_classify(args, conn):
     counts = {}
     for _, result in done:
         counts[result.category] = counts.get(result.category, 0) + 1
+    verified = sum(1 for _, result in done if result.reason_verified)
     print(f"classified {len(done)} failures with {args.model}: "
-          + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+          + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+          + f"; reasons verified {verified}/{len(done)}")
     return 0
 
 

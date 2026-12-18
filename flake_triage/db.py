@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS classifications (
     model         TEXT    NOT NULL,
     category      TEXT    NOT NULL,   -- product_bug | environment | locator | data | unclassified
     reason        TEXT,
+    reason_verified INTEGER NOT NULL DEFAULT 0,  -- 1 when the reason quotes the failure message
     raw_response  TEXT,
     classified_at TEXT    NOT NULL,
     UNIQUE (result_id, model)
@@ -68,7 +69,16 @@ def connect(path=None):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _add_missing_columns(conn)
     return conn
+
+
+def _add_missing_columns(conn):
+    """Bring a database made by an older version up to the current schema."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(classifications)")}
+    if "reason_verified" not in columns:
+        with conn:
+            conn.execute("ALTER TABLE classifications ADD COLUMN reason_verified INTEGER NOT NULL DEFAULT 0")
 
 
 def save_run(conn, repo, run, results):

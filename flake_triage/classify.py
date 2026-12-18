@@ -7,7 +7,7 @@ to a local Ollama server and sends nothing anywhere else.
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Protocol
 
@@ -18,6 +18,9 @@ UNCLASSIFIED = "unclassified"
 DEFAULT_MODEL = "qwen2.5:3b"
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
 PROMPT_MESSAGE_LIMIT = 1500
+# a quote shorter than this proves nothing ("expected", "500")
+MIN_QUOTE_CHARS = 8
+QUOTE_CHARS = "\"'`"
 
 PROMPT = """You sort failed automated tests by cause. Pick exactly one category.
 
@@ -81,6 +84,29 @@ class Classification:
     category: str
     reason: str
     raw: str
+    reason_verified: bool = False
+
+
+def _normalize(text):
+    for ch in QUOTE_CHARS:
+        text = text.replace(ch, "")
+    return " ".join(text.lower().split())
+
+
+def verify_reason(reason, message):
+    """True when the text the reason quotes appears in the failure message.
+
+    Text inside double quotes in the reason is what it quotes; every quoted part must be
+    found. With no double quotes, the whole reason must be found. Matching ignores case,
+    quote characters, runs of whitespace and a trailing period."""
+    quoted = re.findall(r'"([^"]+)"', reason or "")
+    candidates = quoted or [reason or ""]
+    target = _normalize(message or "")
+    for candidate in candidates:
+        text = _normalize(candidate).rstrip(".").strip()
+        if len(text) < MIN_QUOTE_CHARS or text not in target:
+            return False
+    return True
 
 
 def build_prompt(failure):
@@ -108,7 +134,12 @@ def parse_response(text):
 
 
 def classify(model, failure):
-    return parse_response(model.complete(build_prompt(failure)))
+    """Ask the model, then check that its reason quotes the failure message. A reason that
+    does not is kept with reason_verified False; the category is kept either way."""
+    result = parse_response(model.complete(build_prompt(failure)))
+    if result.category == UNCLASSIFIED:
+        return result
+    return replace(result, reason_verified=verify_reason(result.reason, failure.message))
 
 
 def classify_stored_failures(conn, model, repo=None, limit=50):
@@ -131,10 +162,11 @@ def classify_stored_failures(conn, model, repo=None, limit=50):
         result = classify(model, Failure(row["test_id"], row["report_kind"], row["message"] or ""))
         with conn:
             conn.execute(
-                """INSERT INTO classifications (result_id, model, category, reason, raw_response, classified_at)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (row["id"], model.name, result.category, result.reason, result.raw,
-                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+                """INSERT INTO classifications
+                   (result_id, model, category, reason, reason_verified, raw_response, classified_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (row["id"], model.name, result.category, result.reason, int(result.reason_verified),
+                 result.raw, datetime.now(timezone.utc).isoformat(timespec="seconds")),
             )
         done.append((row["id"], result))
     return done
