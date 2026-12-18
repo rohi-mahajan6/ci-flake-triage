@@ -1,0 +1,124 @@
+name: CI
+
+# Tests on every push and pull request. Every Monday at 06:00 UTC (and on manual dispatch)
+# it also fetches CI results from the repos in repos.txt, scores them and publishes the
+# dashboard to GitHub Pages. Ollama is never run here: classify is a local step (see README).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12.16"
+
+      - name: Install pinned dependencies
+        run: python -m pip install --no-deps -r requirements-dev.txt
+
+      - name: Run pytest
+        run: python -m pytest --junitxml=reports/pytest.xml
+
+      # always(): the summary shows on failed runs too; it fails the job if 0 tests ran
+      - name: Test summary
+        if: ${{ always() }}
+        run: >-
+          python scripts/test-summary.py --title "Unit tests (pytest, Python 3.12)"
+          --suite "unit tests=reports/pytest.xml"
+
+      - name: Upload test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: reports/
+          if-no-files-found: error
+          retention-days: 30
+
+  triage:
+    name: Fetch, score, build dashboard
+    needs: test
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      FLAKE_TRIAGE_DB: data/flake-triage.db
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12.16"
+
+      - name: Install pinned dependencies
+        run: python -m pip install --no-deps -r requirements.txt
+
+      # Fine-grained token, read-only: Actions and Metadata on the repos in repos.txt.
+      # The database starts empty on every run, so --max-runs bounds how far back it reaches.
+      - name: Fetch CI results
+        env:
+          GH_TOKEN: ${{ secrets.FLAKE_TRIAGE_TOKEN }}
+        run: python -m flake_triage fetch --repos-file repos.txt --max-runs 100
+
+      - name: Score
+        run: python -m flake_triage score --limit 50 | tee score.txt
+
+      # Exits 1 when no test results were fetched
+      - name: Build dashboard
+        run: python -m flake_triage dashboard --out site
+
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "## Fetch and score"
+            if [ -f site/data.json ]; then
+              python -c "import json; t = json.load(open('site/data.json'))['totals']; print('| | |'); print('|---|---:|'); [print(f'| {k} | {v} |') for k, v in t.items()]"
+            else
+              echo "FAIL: no dashboard data was written"
+            fi
+            echo
+            echo '```'
+            cat score.txt 2>/dev/null || echo "score did not run"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/
+
+  deploy:
+    name: Deploy dashboard to GitHub Pages
+    needs: triage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
