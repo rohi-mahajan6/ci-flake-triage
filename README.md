@@ -13,8 +13,8 @@ Reads JUnit XML and Playwright JSON reports from run artifacts and keeps everyth
 | Pact consumer version removed from test names | 0 of 405 stored test ids contain a consumer version | Read-only query |
 | Classification with `qwen2.5:3b` | Same 5 failures, current prompt: category right 5/5 (all `product_bug`), reasons verified 4/5 | `classify --limit 5` output and a read-only query of the `classifications` table |
 | Unit tests | 102 pass on Python 3.12.16 in a container with no network | `pytest` |
-| CI run | TODO: link after the first run on GitHub | TODO |
-| Dashboard | TODO: link after the first weekly or manual run | TODO |
+| CI run | Push run: unit tests 102 passed, triage and deploy skipped. Manual dispatch: unit tests, fetch and score, Pages deploy all passed | [push run 50285048026](https://github.com/rohi-mahajan6/ci-flake-triage/actions/runs/50285048026), [dispatch run 50286633516](https://github.com/rohi-mahajan6/ci-flake-triage/actions/runs/50286633516) |
+| Dashboard | Built by the dispatch run at 2026-12-18T11:33:51Z: 9 runs, 405 results, 22 failures, 0 flaky scores (no reruns on the same commit), 0 classifications (CI does not run Ollama) | [rohi-mahajan6.github.io/ci-flake-triage](https://rohi-mahajan6.github.io/ci-flake-triage/) |
 
 All 22 failures come from two branches that break the Pact contract on purpose, so every one is a
 real product bug. That makes `product_bug` the right answer for all 5 classified failures, and this
