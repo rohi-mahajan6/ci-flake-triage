@@ -60,6 +60,31 @@ def test_prompt_names_every_category_and_includes_the_failure():
     assert "Report type: playwright" in prompt
 
 
+def test_prompt_requires_the_reason_to_quote_the_failure_message():
+    prompt = build_prompt(LOCATOR_FAILURE)
+
+    assert "The reason must quote the part of the failure message that decided the category" in prompt
+    assert '"reason": "<one short sentence that quotes the failure message>"' in prompt
+
+
+def test_prompt_says_application_validation_errors_are_product_bugs_not_data():
+    prompt = build_prompt(LOCATOR_FAILURE)
+
+    assert ("An error or validation message produced by the application under test is product_bug, not\n"
+            "  data.") in prompt
+    assert "data: only for problems with the test's own data, state or setup" in prompt
+
+
+def test_prompt_example_answer_is_valid_json_with_a_quoted_reason():
+    prompt = build_prompt(LOCATOR_FAILURE)
+    example = next(line for line in prompt.splitlines() if line.startswith("Answer: {"))
+
+    answer = json.loads(example.removeprefix("Answer: "))
+
+    assert answer == {"category": "product_bug",
+                      "reason": 'The API rejected the request: "currency must not be blank".'}
+
+
 def test_prompt_truncates_long_messages():
     prompt = build_prompt(Failure("t", "junit", "x" * 10_000))
 

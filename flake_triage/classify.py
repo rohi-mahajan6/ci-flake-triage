@@ -28,10 +28,20 @@ environment: the test could not run properly because of infrastructure: connecti
   crashes, out of memory, network timeouts.
 locator: a UI element could not be found or used: selector or locator timeout, element not
   found, not visible, detached, strict mode violation with several matches.
-data: test data or state was wrong: missing or duplicate records, unique constraint errors,
-  seed or fixture problems, expired test accounts, a provider state that was not set up.
+data: only for problems with the test's own data, state or setup: missing seed data, a fixture
+  problem, a duplicate record created by an earlier test, an expired test account, a provider
+  state that was not set up.
 
-Answer with JSON only: {{"category": "<one of: {categories}>", "reason": "<one short sentence>"}}
+Rules:
+- An error or validation message produced by the application under test is product_bug, not
+  data. The application answered; its answer was not what the test expected.
+- The reason must quote the part of the failure message that decided the category, in double quotes.
+
+Example:
+Failure message: Expected status code <201> but was <422>. Actual detail: currency must not be blank
+Answer: {{"category": "product_bug", "reason": "The API rejected the request: \\"currency must not be blank\\"."}}
+
+Answer with JSON only: {{"category": "<one of: {categories}>", "reason": "<one short sentence that quotes the failure message>"}}
 
 Test: {test_id}
 Report type: {kind}
