@@ -1,11 +1,17 @@
 """Parsers for JUnit XML (surefire, failsafe, pytest) and Playwright JSON reports."""
 
 import json
+import re
 import xml.etree.ElementTree as ET
 
 from .models import ERROR, FAILED, PASSED, SKIPPED, TestResult
 
 MESSAGE_LIMIT = 2000
+
+# Pact JVM names each provider verification after the consumer version it verified:
+#   "Pact between checkout-service (bc517d6...) and payments-service - <interaction>"
+# The version changes on every commit, so it is dropped to keep the test id stable.
+PACT_CONSUMER_VERSION = re.compile(r"(Pact between \S+) \([^)]*\)( and )")
 
 
 class ReportFormatError(ValueError):
@@ -15,6 +21,10 @@ class ReportFormatError(ValueError):
 def _clip(text):
     text = (text or "").strip()
     return text if len(text) <= MESSAGE_LIMIT else text[:MESSAGE_LIMIT] + " [truncated]"
+
+
+def normalize_test_name(name):
+    return PACT_CONSUMER_VERSION.sub(r"\1\2", name)
 
 
 def _seconds(value):
@@ -48,7 +58,7 @@ def parse_junit_xml(data):
 
 
 def _junit_case(case, suite_name):
-    name = case.get("name", "")
+    name = normalize_test_name(case.get("name", ""))
     classname = case.get("classname") or suite_name
     failure = case.find("failure")
     error = case.find("error")

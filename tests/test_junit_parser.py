@@ -88,3 +88,38 @@ def test_parse_report_skips_unknown_files_instead_of_failing(fixture_bytes):
     kind, results = parse_report("target/surefire-reports/TEST-x.xml", fixture_bytes("surefire-report.xml"))
     assert kind == "junit"
     assert len(results) == 4
+
+
+def pact_case(version, interaction):
+    name = (f"verifyInteraction(PactVerificationContext) Pact between checkout-service ({version}) "
+            f"and payments-service - {interaction}")
+    return f'<testcase classname="com.example.payments.contract.PaymentsProviderPactTest" name="{name}"/>'
+
+
+def test_drops_the_pact_consumer_version_from_provider_verification_names():
+    xml = f'<testsuite name="s">{pact_case("bc517d6dfc8463f931b4bd521eae2872e25ece97", "a request for payment 123")}</testsuite>'
+
+    [result] = parse_junit_xml(xml)
+
+    assert result.name == ("verifyInteraction(PactVerificationContext) Pact between checkout-service "
+                           "and payments-service - a request for payment 123")
+
+
+def test_same_pact_interaction_has_the_same_test_id_on_different_commits():
+    first = parse_junit_xml(f'<testsuite name="s">{pact_case("bc517d6", "a request for payment 123")}</testsuite>')
+    second = parse_junit_xml(f'<testsuite name="s">{pact_case("local-5b9f945-dirty-1797577549", "a request for payment 123")}</testsuite>')
+    other = parse_junit_xml(f'<testsuite name="s">{pact_case("bc517d6", "a request for payment 999")}</testsuite>')
+
+    assert first[0].test_id == second[0].test_id
+    assert first[0].test_id != other[0].test_id
+
+
+@pytest.mark.parametrize("name", [
+    "test_rejects_empty_cart[guest]",
+    "rejectsInvalidAmountOrCurrencyWith422(String, String, String)[1]",
+    "Pact between checkout-service and payments-service - already without a version",
+])
+def test_leaves_other_test_names_unchanged(name):
+    [result] = parse_junit_xml(f'<testsuite name="s"><testcase classname="c" name="{name}"/></testsuite>')
+
+    assert result.name == name
