@@ -23,8 +23,9 @@ def build_parser():
     commands = parser.add_subparsers(dest="command", required=True)
 
     fetch = commands.add_parser("fetch", help="store completed runs and their test reports")
-    fetch.add_argument("--repo", required=True, action="append",
+    fetch.add_argument("--repo", action="append", default=[],
                        help="owner/name; repeat for more than one repo")
+    fetch.add_argument("--repos-file", help="file with one owner/name per line; # starts a comment")
     fetch.add_argument("--max-runs", type=int, default=50, help="newest completed runs to read (default 50)")
     fetch.add_argument("--branch", help="only runs on this branch")
     fetch.add_argument("--refetch", action="store_true", help="read runs that are already stored again")
@@ -45,6 +46,16 @@ def build_parser():
     dash.add_argument("--allow-empty", action="store_true",
                       help="write the page even when no test results are stored (default: exit 1)")
     return parser
+
+
+def read_repos_file(path):
+    repos = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if line:
+                repos.append(line)
+    return repos
 
 
 def cmd_dashboard(args, conn):
@@ -86,10 +97,14 @@ def cmd_classify(args, conn):
 
 
 def cmd_fetch(args, conn):
+    repos = list(args.repo) + (read_repos_file(args.repos_file) if args.repos_file else [])
+    if not repos:
+        print("error: give --repo owner/name or --repos-file", file=sys.stderr)
+        return 2
     token = os.environ.get("GH_TOKEN", "")
     try:
         with GitHubClient(token) as client:
-            for repo in args.repo:
+            for repo in repos:
                 s = fetch_repo(client, conn, repo, args.max_runs, args.branch, args.refetch)
                 print(f"{repo}: {s.runs_listed} runs listed, {s.runs_saved} saved, "
                       f"{s.runs_already_stored} already stored, {s.artifacts_read} artifacts read, "

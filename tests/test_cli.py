@@ -44,3 +44,16 @@ def test_db_path_comes_from_env_when_not_given(tmp_path, monkeypatch, capsys):
     main(["score"])
 
     assert path.exists()
+
+
+def test_fetch_reads_repos_from_a_file_and_skips_comments(tmp_path, monkeypatch):
+    from flake_triage.__main__ import read_repos_file
+    path = tmp_path / "repos.txt"
+    path.write_text("# public repos only\nowner/one\n\n  owner/two  # trailing comment\n", encoding="utf-8")
+
+    assert read_repos_file(path) == ["owner/one", "owner/two"]
+
+
+def test_fetch_without_any_repo_exits_2(tmp_path, capsys):
+    assert main(["--db", str(tmp_path / "f.db"), "fetch"]) == 2
+    assert "give --repo" in capsys.readouterr().err

@@ -1,0 +1,3 @@
+# Repos the weekly job fetches, one owner/name per line.
+# Public repos only: the dashboard is published on GitHub Pages.
+rohi-mahajan6/payments-contract-tests-pact
