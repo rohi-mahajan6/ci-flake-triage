@@ -3,6 +3,7 @@
     python -m flake_triage fetch --repo owner/name [--max-runs 50] [--branch main]
     python -m flake_triage score [--repo owner/name] [--limit 20]
     python -m flake_triage classify [--repo owner/name] [--limit 50] [--model qwen2.5:3b]
+    python -m flake_triage dashboard [--out site] [--allow-empty]
 """
 
 import argparse
@@ -11,6 +12,7 @@ import sys
 
 from . import db
 from .classify import DEFAULT_MODEL, DEFAULT_OLLAMA_URL, ClassifierError, OllamaModel, classify_stored_failures
+from .dashboard import write_site
 from .github import GitHubClient, GitHubError, fetch_repo
 from .score import score
 
@@ -37,7 +39,24 @@ def build_parser():
     cl.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model (default {DEFAULT_MODEL})")
     cl.add_argument("--ollama-url", default=os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL),
                     help=f"default: $OLLAMA_URL or {DEFAULT_OLLAMA_URL}")
+
+    dash = commands.add_parser("dashboard", help="write index.html and data.json for GitHub Pages")
+    dash.add_argument("--out", default="site", help="output folder (default site)")
+    dash.add_argument("--allow-empty", action="store_true",
+                      help="write the page even when no test results are stored (default: exit 1)")
     return parser
+
+
+def cmd_dashboard(args, conn):
+    data = write_site(conn, args.out)
+    t = data["totals"]
+    print(f"wrote {args.out}/index.html and {args.out}/data.json: {t['repos']} repos, {t['runs']} runs, "
+          f"{t['results']} results, {t['scored_tests']} scored tests, {t['classified']} classified "
+          f"({t['unverified_reasons']} unverified reasons)")
+    if t["results"] == 0 and not args.allow_empty:
+        print("error: no test results stored; nothing was fetched", file=sys.stderr)
+        return 1
+    return 0
 
 
 def make_model(args):
@@ -98,7 +117,8 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     conn = db.connect(args.db)
     try:
-        return {"fetch": cmd_fetch, "score": cmd_score, "classify": cmd_classify}[args.command](args, conn)
+        return {"fetch": cmd_fetch, "score": cmd_score, "classify": cmd_classify,
+                "dashboard": cmd_dashboard}[args.command](args, conn)
     finally:
         conn.close()
 
