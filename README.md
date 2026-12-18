@@ -12,8 +12,9 @@ Reads JUnit XML and Playwright JSON reports from run artifacts and keeps everyth
 | Flake score on that data | No score. Each of the 9 runs is on a different commit, so no test ran twice on the same commit | `score` output and query: at most 1 execution per test per commit |
 | Pact consumer version removed from test names | 0 of 405 stored test ids contain a consumer version | Read-only query |
 | Classification with `qwen2.5:3b` | Same 5 failures, current prompt: category right 5/5 (all `product_bug`), reasons verified 4/5 | `classify --limit 5` output and a read-only query of the `classifications` table |
-| Unit tests | 89 pass on Python 3.12.16 in a container with no network | `pytest` |
-| CI run | TODO: no GitHub repo or workflow yet | |
+| Unit tests | 102 pass on Python 3.12.16 in a container with no network | `pytest` |
+| CI run | TODO: link after the first run on GitHub | TODO |
+| Dashboard | TODO: link after the first weekly or manual run | TODO |
 
 All 22 failures come from two branches that break the Pact contract on purpose, so every one is a
 real product bug. That makes `product_bug` the right answer for all 5 classified failures, and this
@@ -39,14 +40,29 @@ Needs Docker and a fine-grained GitHub token in `GH_TOKEN` (read-only: Actions a
 repos you fetch). From the repo root, in PowerShell:
 
 ```powershell
-docker run --rm -e GH_TOKEN -v "${PWD}:/app" -w /app python:3.12.16-slim sh -c "pip install -q -r requirements.txt && python -m flake_triage fetch --repo OWNER/NAME && python -m flake_triage score"
+docker run --rm -e GH_TOKEN -v "${PWD}:/app" -w /app python:3.12.16-slim sh -c "pip install -q -r requirements.txt && python -m flake_triage fetch --repo OWNER/NAME && python -m flake_triage score && python -m flake_triage dashboard"
 ```
 
-Results go to `data/flake-triage.db`. To classify stored failures, install Ollama, run
-`ollama pull qwen2.5:3b`, then run the same container with `-e OLLAMA_URL=http://host.docker.internal:11434`
-and `python -m flake_triage classify --limit 5`.
+Results go to `data/flake-triage.db`, the dashboard to `site/index.html`.
 
 Tests: `pip install -r requirements-dev.txt` and `python -m pytest`.
+
+### Classify failures (local only)
+
+CI never runs the model. Pulling `qwen2.5:3b` is about 2 GB, too much to download on every run, so
+classification is a local step on a machine with Ollama:
+
+1. Install Ollama from ollama.com and start it.
+2. `ollama pull qwen2.5:3b`
+3. Classify stored failures, from the repo root:
+
+```powershell
+docker run --rm -e OLLAMA_URL=http://host.docker.internal:11434 -v "${PWD}:/app" -w /app python:3.12.16-slim sh -c "pip install -q -r requirements.txt && python -m flake_triage classify --limit 5"
+```
+
+It only sends failures this model has not classified yet, and prints the categories and how many
+reasons passed the check. `python -m flake_triage dashboard` then includes them. Classifications stay
+in the local database; the weekly CI dashboard starts from an empty database and shows none.
 
 ## Architecture
 
@@ -59,9 +75,24 @@ flowchart LR
     sqlite -->|failed and errored results| classify[classify]
     classify <-->|prompt / JSON reply| ollama[Ollama<br/>qwen2.5:3b, local]
     classify -->|category + reason| sqlite
-    score -.-> dash[dashboard<br/>GitHub Pages, later]
-    sqlite -.-> dash
+    score --> dash[dashboard<br/>GitHub Pages, weekly]
+    sqlite --> dash
 ```
+
+## Dashboard
+
+`python -m flake_triage dashboard` writes `site/index.html` and `site/data.json` from the database:
+runs and results per repo, flake scores per test, and classifications per category with the number of
+unverified reasons. It is plain HTML with no JavaScript. It does not include failure messages or model
+reasons, because it is public.
+
+The `triage` job in `.github/workflows/ci.yml` runs every Monday at 06:00 UTC and on manual dispatch.
+It fetches the repos in `repos.txt` into an empty database (last 100 runs each), scores them, builds
+the page and deploys it to GitHub Pages. The job fails if nothing was fetched. Because the database
+is not kept between runs, the history only goes back as far as artifacts have not expired.
+
+Setup after the repo exists: add a secret `FLAKE_TRIAGE_TOKEN` (fine-grained, read-only, Actions and
+Metadata on the repos in `repos.txt`), and set Pages to deploy from GitHub Actions.
 
 ## Design decisions
 
@@ -102,7 +133,7 @@ nothing is guessed.
 
 ## Test inventory
 
-From `pytest` on Python 3.12.16 (89 passed, no network):
+From `pytest` on Python 3.12.16 (102 passed, no network):
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -111,13 +142,15 @@ From `pytest` on Python 3.12.16 (89 passed, no network):
 | `tests/test_score.py` | 10 | Flake score rules on synthetic data |
 | `tests/test_github_fetch.py` | 12 | Paging, artifact zips, expired artifacts, refetch, rate limit, token not sent to blob storage |
 | `tests/test_classify.py` | 40 | Prompt, reply parsing, reason check, stored classifications, schema upgrade, Ollama request body and errors |
-| `tests/test_cli.py` | 4 | `score` output, `fetch` without a token, database path from the environment |
+| `tests/test_dashboard.py` | 11 | Totals, flake scores, classification counts, no failure messages on the page, HTML escaping, empty database exits 1 |
+| `tests/test_cli.py` | 6 | `score` output, `fetch` without a token or repo, repos file, database path from the environment |
 
 ## What I'd add next
 
 - A labeled set of real failures from all four categories to measure the classifier, and a second
   prompt example (a `data` failure) so the model is not shown only one answer to copy.
-- The CI workflow with a weekly cron that fetches and scores my repos, and a GitHub Pages dashboard.
+- Keep the database between weekly runs (for example as a release asset), so scores build up past
+  the artifact retention period.
 - Results from a Playwright repo, to test that parser on real reports.
 - Per-attempt results, by having the source workflows put `run_attempt` in artifact names.
 
