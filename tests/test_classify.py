@@ -1,0 +1,249 @@
+"""Classifier tests with a fake model and a fake Ollama HTTP transport. No network."""
+
+import json
+
+import httpx
+import pytest
+
+from flake_triage import db
+from flake_triage.__main__ import main
+from flake_triage.classify import (
+    CATEGORIES,
+    UNCLASSIFIED,
+    ClassifierError,
+    Failure,
+    OllamaModel,
+    build_prompt,
+    classify,
+    classify_stored_failures,
+    parse_response,
+)
+from flake_triage.models import TestResult
+
+
+class FakeModel:
+    """Returns canned replies in order and records the prompts it was sent."""
+
+    def __init__(self, *replies, name="fake-model"):
+        self.name = name
+        self.replies = list(replies)
+        self.prompts = []
+
+    def complete(self, prompt):
+        self.prompts.append(prompt)
+        return self.replies.pop(0)
+
+    def close(self):
+        pass
+
+
+def reply(category, reason="because"):
+    return json.dumps({"category": category, "reason": reason})
+
+
+LOCATOR_FAILURE = Failure(
+    test_id="checkout.spec.ts::payment > pays with a saved card [chromium]",
+    kind="playwright",
+    message="locator.click: Timeout 30000ms exceeded.\nwaiting for getByRole('button', { name: 'Pay' })",
+)
+
+
+# --- prompt -----------------------------------------------------------------------
+
+def test_prompt_names_every_category_and_includes_the_failure():
+    prompt = build_prompt(LOCATOR_FAILURE)
+
+    for category in CATEGORIES:
+        assert category in prompt
+    assert LOCATOR_FAILURE.test_id in prompt
+    assert "getByRole('button', { name: 'Pay' })" in prompt
+    assert "Report type: playwright" in prompt
+
+
+def test_prompt_truncates_long_messages():
+    prompt = build_prompt(Failure("t", "junit", "x" * 10_000))
+
+    assert "x" * 1500 + " [truncated]" in prompt
+    assert "x" * 1501 not in prompt
+
+
+def test_prompt_says_when_the_report_had_no_message():
+    assert "(no message in the report)" in build_prompt(Failure("t", "junit", ""))
+
+
+# --- parsing model output -------------------------------------------------------------
+
+@pytest.mark.parametrize("category", CATEGORIES)
+def test_reads_each_known_category(category):
+    result = parse_response(reply(category, "short reason"))
+
+    assert (result.category, result.reason) == (category, "short reason")
+
+
+def test_reads_json_inside_code_fences_and_extra_text():
+    text = 'Here you go:\n```json\n{"category": "environment", "reason": "connection refused"}\n```'
+
+    assert parse_response(text).category == "environment"
+
+
+def test_normalizes_case_and_spaces_in_the_category():
+    assert parse_response('{"category": "Product Bug", "reason": "r"}').category == "product_bug"
+
+
+@pytest.mark.parametrize("text, why", [
+    ('{"category": "flaky", "reason": "r"}', "unknown category 'flaky'"),
+    ('{"reason": "no category"}', "unknown category None"),
+    ("I think it is a locator problem.", "model output had no JSON object"),
+    ('{"category": "data", "reason": }', "model output was not valid JSON"),
+    ("", "model output had no JSON object"),
+])
+def test_anything_else_is_unclassified_and_keeps_the_raw_text(text, why):
+    result = parse_response(text)
+
+    assert result.category == UNCLASSIFIED
+    assert result.reason == why
+    assert result.raw == text
+
+
+def test_classify_sends_the_prompt_to_the_model_and_parses_the_reply():
+    model = FakeModel(reply("locator", "button not found"))
+
+    result = classify(model, LOCATOR_FAILURE)
+
+    assert result.category == "locator"
+    assert model.prompts == [build_prompt(LOCATOR_FAILURE)]
+
+
+# --- stored failures ------------------------------------------------------------------
+
+@pytest.fixture
+def conn():
+    connection = db.connect(":memory:")
+    results = [
+        ("reports", "r.xml", "junit", TestResult("c::passes", "s", "passes", "passed")),
+        ("reports", "r.xml", "junit", TestResult("c::fails", "s", "fails", "failed", message="expected 201 but was 500")),
+        ("reports", "r.xml", "junit", TestResult("c::errors", "s", "errors", "error", message="Connection refused")),
+        ("reports", "r.xml", "junit", TestResult("c::skipped", "s", "skipped", "skipped")),
+    ]
+    db.save_run(connection, "owner/app", {"id": 1, "run_attempt": 1, "head_sha": "sha1"}, results)
+    yield connection
+    connection.close()
+
+
+def stored(conn):
+    return [tuple(r) for r in conn.execute(
+        """SELECT t.test_id, c.model, c.category, c.reason FROM classifications c
+           JOIN test_results t ON t.id = c.result_id ORDER BY t.id""")]
+
+
+def test_classifies_only_failed_and_errored_results(conn):
+    model = FakeModel(reply("product_bug", "500 from the api"), reply("environment", "connection refused"))
+
+    done = classify_stored_failures(conn, model)
+
+    assert len(done) == 2
+    assert stored(conn) == [
+        ("c::fails", "fake-model", "product_bug", "500 from the api"),
+        ("c::errors", "fake-model", "environment", "connection refused"),
+    ]
+
+
+def test_does_not_classify_the_same_failure_twice_with_the_same_model(conn):
+    classify_stored_failures(conn, FakeModel(reply("product_bug"), reply("environment")))
+
+    assert classify_stored_failures(conn, FakeModel()) == []  # FakeModel() would fail if called
+
+
+def test_another_model_classifies_the_same_failures_again(conn):
+    classify_stored_failures(conn, FakeModel(reply("product_bug"), reply("environment"), name="a"))
+    classify_stored_failures(conn, FakeModel(reply("data"), reply("data"), name="b"))
+
+    assert [(m, c) for _, m, c, _ in stored(conn)] == [
+        ("a", "product_bug"), ("b", "data"), ("a", "environment"), ("b", "data")]
+
+
+def test_limit_caps_how_many_failures_are_sent(conn):
+    model = FakeModel(reply("product_bug"))
+
+    classify_stored_failures(conn, model, limit=1)
+
+    assert len(model.prompts) == 1
+
+
+def test_unclassified_replies_are_stored_with_the_raw_output(conn):
+    classify_stored_failures(conn, FakeModel("no idea", reply("environment")))
+
+    raw = conn.execute("SELECT category, raw_response FROM classifications ORDER BY id").fetchall()
+    assert [tuple(r) for r in raw][0] == (UNCLASSIFIED, "no idea")
+
+
+# --- Ollama client against a fake transport --------------------------------------------------
+
+def test_ollama_request_asks_for_structured_json_at_temperature_0():
+    sent = []
+
+    def handler(request):
+        sent.append(request)
+        return httpx.Response(200, json={"model": "qwen2.5:3b", "response": reply("locator"), "done": True})
+
+    model = OllamaModel("qwen2.5:3b", transport=httpx.MockTransport(handler))
+
+    assert model.complete("the prompt") == reply("locator")
+    body = json.loads(sent[0].content)
+    assert sent[0].url.path == "/api/generate"
+    assert body["model"] == "qwen2.5:3b"
+    assert body["prompt"] == "the prompt"
+    assert body["stream"] is False
+    assert body["options"] == {"temperature": 0}
+    assert body["format"]["properties"]["category"]["enum"] == list(CATEGORIES)
+
+
+def test_ollama_not_running_is_a_clear_error():
+    def refuse(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    model = OllamaModel(transport=httpx.MockTransport(refuse))
+
+    with pytest.raises(ClassifierError, match="cannot reach Ollama at http://localhost:11434"):
+        model.complete("p")
+
+
+def test_missing_model_says_which_model_to_pull():
+    model = OllamaModel("qwen2.5:3b", transport=httpx.MockTransport(
+        lambda r: httpx.Response(404, json={"error": "model 'qwen2.5:3b' not found"})))
+
+    with pytest.raises(ClassifierError, match=r"ollama pull qwen2.5:3b"):
+        model.complete("p")
+
+
+# --- CLI -----------------------------------------------------------------------------
+
+def test_classify_command_prints_counts_per_category(tmp_path, monkeypatch, capsys):
+    path = str(tmp_path / "f.db")
+    conn = db.connect(path)
+    db.save_run(conn, "owner/app", {"id": 1, "run_attempt": 1, "head_sha": "s"},
+                [("r", "r.xml", "junit", TestResult("c::a", "s", "a", "failed")),
+                 ("r", "r.xml", "junit", TestResult("c::b", "s", "b", "failed"))])
+    conn.close()
+    monkeypatch.setattr("flake_triage.__main__.make_model",
+                        lambda args: FakeModel(reply("data"), reply("data"), name=args.model))
+
+    assert main(["--db", path, "classify"]) == 0
+    assert capsys.readouterr().out.strip() == "classified 2 failures with qwen2.5:3b: data 2"
+
+
+def test_classify_command_exits_1_when_ollama_is_unreachable(tmp_path, monkeypatch, capsys):
+    path = str(tmp_path / "f.db")
+    conn = db.connect(path)
+    db.save_run(conn, "owner/app", {"id": 1, "run_attempt": 1, "head_sha": "s"},
+                [("r", "r.xml", "junit", TestResult("c::a", "s", "a", "failed"))])
+    conn.close()
+
+    def refuse(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    monkeypatch.setattr("flake_triage.__main__.make_model",
+                        lambda args: OllamaModel(args.model, transport=httpx.MockTransport(refuse)))
+
+    assert main(["--db", path, "classify"]) == 1
+    assert "cannot reach Ollama" in capsys.readouterr().err

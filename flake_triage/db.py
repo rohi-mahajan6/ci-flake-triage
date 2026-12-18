@@ -46,6 +46,17 @@ CREATE TABLE IF NOT EXISTS test_results (
 );
 
 CREATE INDEX IF NOT EXISTS ix_results_key ON test_results (repo, test_id, head_sha);
+
+CREATE TABLE IF NOT EXISTS classifications (
+    id            INTEGER PRIMARY KEY,
+    result_id     INTEGER NOT NULL REFERENCES test_results (id) ON DELETE CASCADE,
+    model         TEXT    NOT NULL,
+    category      TEXT    NOT NULL,   -- product_bug | environment | locator | data | unclassified
+    reason        TEXT,
+    raw_response  TEXT,
+    classified_at TEXT    NOT NULL,
+    UNIQUE (result_id, model)
+);
 """
 
 

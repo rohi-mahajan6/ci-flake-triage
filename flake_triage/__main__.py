@@ -2,6 +2,7 @@
 
     python -m flake_triage fetch --repo owner/name [--max-runs 50] [--branch main]
     python -m flake_triage score [--repo owner/name] [--limit 20]
+    python -m flake_triage classify [--repo owner/name] [--limit 50] [--model qwen2.5:3b]
 """
 
 import argparse
@@ -9,6 +10,7 @@ import os
 import sys
 
 from . import db
+from .classify import DEFAULT_MODEL, DEFAULT_OLLAMA_URL, ClassifierError, OllamaModel, classify_stored_failures
 from .github import GitHubClient, GitHubError, fetch_repo
 from .score import score
 
@@ -28,7 +30,38 @@ def build_parser():
     sc = commands.add_parser("score", help="print flake scores from stored results")
     sc.add_argument("--repo", help="only this owner/name")
     sc.add_argument("--limit", type=int, default=20, help="rows to print (default 20)")
+
+    cl = commands.add_parser("classify", help="sort stored failures by cause with a local Ollama model")
+    cl.add_argument("--repo", help="only this owner/name")
+    cl.add_argument("--limit", type=int, default=50, help="failures to classify in this call (default 50)")
+    cl.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model (default {DEFAULT_MODEL})")
+    cl.add_argument("--ollama-url", default=os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL),
+                    help=f"default: $OLLAMA_URL or {DEFAULT_OLLAMA_URL}")
     return parser
+
+
+def make_model(args):
+    return OllamaModel(args.model, args.ollama_url)
+
+
+def cmd_classify(args, conn):
+    model = make_model(args)
+    try:
+        done = classify_stored_failures(conn, model, args.repo, args.limit)
+    except ClassifierError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    finally:
+        model.close()
+    if not done:
+        print("no unclassified failures")
+        return 0
+    counts = {}
+    for _, result in done:
+        counts[result.category] = counts.get(result.category, 0) + 1
+    print(f"classified {len(done)} failures with {args.model}: "
+          + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    return 0
 
 
 def cmd_fetch(args, conn):
@@ -63,7 +96,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     conn = db.connect(args.db)
     try:
-        return {"fetch": cmd_fetch, "score": cmd_score}[args.command](args, conn)
+        return {"fetch": cmd_fetch, "score": cmd_score, "classify": cmd_classify}[args.command](args, conn)
     finally:
         conn.close()
 
